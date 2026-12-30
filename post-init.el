@@ -153,9 +153,34 @@
 
   (buffer-terminator-mode 1))
 
+(use-package consult
+  :bind (("C-x b" . consult-buffer)
+         ("C-c f" . consult-recent-file)
+         ("C-c s" . consult-ripgrep)
+         ))
+
 (use-package ghostel
   :hook (after-init . ghostel-status-indicator-mode)
-  :bind (("C-x m" . ghostel)
+  :preface
+  (defun my/consult-ghostel-project-list-buffers ()
+    "Pick a ghostel buffer in the current project with Consult preview."
+    (interactive)
+    (require 'consult)
+    (require 'ghostel-project)
+    (let ((bufs (ghostel-project-buffer-list)))
+      (unless bufs
+        (user-error "No ghostel buffers in this project"))
+      (consult--read (mapcar #'buffer-name bufs)
+                     :prompt "Project ghostel buffer: "
+                     :category 'buffer
+                     :require-match t
+                     :sort nil
+                     :annotate (lambda (cand)
+                                 (consult--annotate-align
+                                  cand (ghostel-annotate-buffer cand)))
+                     :state (consult--buffer-state))))
+  :bind (("C-x C-g n" . ghostel-project-new)
+         ("C-x C-g b" . my/consult-ghostel-project-list-buffers)
          :map ghostel-semi-char-mode-map
          ("C-s"  . consult-line)
          ("C-k"  . my/ghostel-send-C-k-and-kill)
@@ -229,10 +254,14 @@ Like normal Emacs `C-k'.  Kill to end of line and put content in kill-ring."
   (setq denote-directory (expand-file-name "~/Docs/OrgNotes/denotes/")))
 
 (use-package denote-journal
-  ;; Bind those to some key for your convenience.
   :commands ( denote-journal-new-entry
               denote-journal-new-or-existing-entry
+              denote-journal-path-to-new-or-existing-entry
               denote-journal-link-or-create-entry )
+  :bind (("C-c n j" . denote-journal-new-or-existing-entry)
+         :map denote-journal-calendar-mode-map
+         ("N" . denote-journal-calendar-new-or-existing)
+         ("F" . denote-journal-calendar-find-file))
   :hook (calendar-mode . denote-journal-calendar-mode)
   :config
   ;; Use the "journal" subdirectory of the `denote-directory'.  Set this
@@ -244,12 +273,26 @@ Like normal Emacs `C-k'.  Kill to end of line and put content in kill-ring."
   (setq denote-journal-keyword "journal")
   ;; Read the doc string of `denote-journal-title-format'.
   (setq denote-journal-title-format 'day-date-month-year)
+  ;; One journal file per day.
+  (setq denote-journal-interval 'daily)
 
   ;; Automatically rename Denote buffers when opening them so that
   ;; instead of their long file name they have, for example, a literal
   ;; "[D]" followed by the file's title.  Read the docstring of
   ;; `denote-rename-buffer-format' for how to modify this.
-  (denote-rename-buffer-mode 1))
+  (denote-rename-buffer-mode 1)
+
+
+(use-package org-capture
+  :ensure nil
+  :bind ("C-c c" . org-capture)
+  :config
+  (add-to-list 'org-capture-templates
+               '("j" "Journal" entry
+                 (file denote-journal-path-to-new-or-existing-entry)
+                 "* %U %?\n%i"
+                 :kill-buffer t
+                 :empty-lines 1)))
 
 (defun my/toggle-maximize-window ()
   "Maximize current window or restore previous window layout."
