@@ -280,7 +280,7 @@ Like normal Emacs `C-k'.  Kill to end of line and put content in kill-ring."
   ;; instead of their long file name they have, for example, a literal
   ;; "[D]" followed by the file's title.  Read the docstring of
   ;; `denote-rename-buffer-format' for how to modify this.
-  (denote-rename-buffer-mode 1)
+  (denote-rename-buffer-mode 1))
 
 
 (use-package org-capture
