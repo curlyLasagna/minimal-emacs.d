@@ -3,6 +3,7 @@
 (delete-selection-mode 1)
 (fido-mode 1)
 (which-key-mode 1)
+(repeat-mode 1)
 (add-hook 'prog-mode-hook #'flymake-mode)
 (add-hook 'prog-mode-hook #'display-line-numbers-mode)
 (setq-default display-line-numbers-type 'relative)
@@ -251,7 +252,12 @@ Like normal Emacs `C-k'.  Kill to end of line and put content in kill-ring."
    ("C-c n d" . denote-dired)
    ("C-c n s" . denote-grep))
   :config
-  (setq denote-directory (expand-file-name "~/Docs/OrgNotes/denotes/")))
+  (setq denote-directory (expand-file-name "~/Documents/OrgNotes/denotes/"))
+  ;; Automatically rename Denote buffers when opening them so that
+  ;; instead of their long file name they have, for example, a literal
+  ;; "[D]" followed by the file's title.  Read the docstring of
+  ;; `denote-rename-buffer-format' for how to modify this.
+  (denote-rename-buffer-mode 1))
 
 (use-package denote-journal
   :commands ( denote-journal-new-entry
@@ -264,35 +270,175 @@ Like normal Emacs `C-k'.  Kill to end of line and put content in kill-ring."
          ("F" . denote-journal-calendar-find-file))
   :hook (calendar-mode . denote-journal-calendar-mode)
   :config
-  ;; Use the "journal" subdirectory of the `denote-directory'.  Set this
-  ;; to nil to use the `denote-directory' instead.
+  ;; Default journal directory for `denote-journal-new-or-existing-entry'
+  ;; and `denote-journal-calendar-mode'.
   (setq denote-journal-directory
-        (expand-file-name "journal" denote-directory))
+        (expand-file-name "personal/journal" denote-directory))
   ;; Default keyword for new journal entries. It can also be a list of
   ;; strings.
   (setq denote-journal-keyword "journal")
   ;; Read the doc string of `denote-journal-title-format'.
   (setq denote-journal-title-format 'day-date-month-year)
   ;; One journal file per day.
-  (setq denote-journal-interval 'daily)
+  (setq denote-journal-interval 'daily))
 
-  ;; Automatically rename Denote buffers when opening them so that
-  ;; instead of their long file name they have, for example, a literal
-  ;; "[D]" followed by the file's title.  Read the docstring of
-  ;; `denote-rename-buffer-format' for how to modify this.
-  (denote-rename-buffer-mode 1))
+(defvar denote-use-directory)
+(defvar denote-journal-directory)
+(defvar denote-journal-interval)
 
+(defun my/denote-org-capture-in-subdir (subdir)
+  "Create a Denote note via `org-capture' in SUBDIR of `denote-directory'."
+  (require 'denote)
+  (let* ((dir (expand-file-name subdir (car (denote-directories))))
+         (denote-use-directory dir))
+    (unless (file-directory-p dir)
+      (make-directory dir :parents))
+    (denote-org-capture)))
+
+(defun my/denote-capture-personal-note ()
+  "Create a personal Denote note via `org-capture'."
+  (my/denote-org-capture-in-subdir "personal"))
+
+(defun my/denote-capture-work-note ()
+  "Create a work Denote note via `org-capture'."
+  (my/denote-org-capture-in-subdir "work"))
+
+(defun my/denote-journal-path-in-subdir (subdir)
+  "Return path to today's journal entry in SUBDIR of `denote-directory'."
+  (require 'denote-journal)
+  (let ((denote-journal-directory
+         (expand-file-name subdir (car (denote-directories)))))
+    (denote-journal-path-to-new-or-existing-entry nil denote-journal-interval)))
+
+(defun my/denote-personal-journal-path ()
+  "Return path to today's personal Denote journal entry."
+  (my/denote-journal-path-in-subdir "personal/journal"))
+
+(defun my/denote-work-journal-path ()
+  "Return path to today's work Denote journal entry."
+  (my/denote-journal-path-in-subdir "work/journal"))
+
+(defvar my/finances-file (expand-file-name "~/Documents/OrgNotes/finances.org")
+  "Path to the monthly finances Org file.")
+
+(defvar my/finances--capture-period nil
+  "Cons cell (YEAR . MONTH-NUM) chosen during the active finance capture.")
+
+(defun my/finances-capture-template ()
+  "Prompt for month and year, then return a monthly finances Org template."
+  (require 'calendar)
+  (require 'cl-lib)
+  (let* ((months (append calendar-month-name-array nil))
+         (default-month (format-time-string "%B"))
+         (default-year (string-to-number (format-time-string "%Y")))
+         (month-name (completing-read
+                      (format "Month (default %s): " default-month)
+                      months nil t nil nil default-month))
+         (month-num (1+ (cl-position month-name months :test #'string=)))
+         (year (read-number "Year: " default-year))
+         (last-day (calendar-last-day-of-month month-num year))
+         (start-ts (format-time-string
+                    "[%Y-%m-%d %a]" (encode-time 0 0 0 1 month-num year)))
+         (end-ts (format-time-string
+                  "[%Y-%m-%d %a]" (encode-time 0 0 0 last-day month-num year)))
+         (income-name (format "Income_%04d_%02d" year month-num))
+         (expenses-name (format "Expenses_%04d_%02d" year month-num)))
+    (setq my/finances--capture-period (cons year month-num))
+    (format
+     (concat
+      "* %s %s -- %s\n"
+      "** Income\n"
+      "#+NAME: %s\n"
+      "| Source       | Date Received |  Pay | Notes |\n"
+      "|--------------+---------------+------+-------|\n"
+      "| Source 1     |               | 0.00 |       |\n"
+      "|--------------+---------------+------+-------|\n"
+      "| Total Income |               | 0.00 |       |\n"
+      "#+TBLFM: @>$3=vsum(@I..@II);%%.2f\n\n"
+      "** Expenses\n"
+      "#+NAME: %s\n"
+      "| Category      | Description | Amount |\n"
+      "|---------------+-------------+--------|\n"
+      "| Category 1    | Item        |   0.00 |\n"
+      "|---------------+-------------+--------|\n"
+      "| Total Expense |             |   0.00 |\n"
+      "#+TBLFM: @>$3=vsum(@I..@II);%%.2f\n\n"
+      "** Summary\n"
+      "| Metric         | Amount |\n"
+      "|----------------+--------|\n"
+      "| Total Income   |   0.00 |\n"
+      "| Total Expenses |   0.00 |\n"
+      "|----------------+--------|\n"
+      "| Net Cash Flow  |   0.00 |\n"
+      "#+TBLFM: @2$2=remote(%s,@>$3);%%.2f::@3$2=remote(%s,@>$3);%%.2f::@>$2=@-2$2-@-1$2;%%.2f\n")
+     month-name start-ts end-ts
+     income-name expenses-name income-name expenses-name)))
+
+(defun my/finances-capture-target ()
+  "Move point to the `* YEAR Pay Periods' heading, creating it if missing."
+  (require 'calendar)
+  (let* ((year (or (car my/finances--capture-period)
+                   (string-to-number (format-time-string "%Y"))))
+         (month-num (or (cdr my/finances--capture-period)
+                        (string-to-number (format-time-string "%m"))))
+         (month-name (aref calendar-month-name-array (1- month-num)))
+         (year-heading (format "%04d Pay Periods" year)))
+    (goto-char (point-min))
+    (if (re-search-forward
+         (concat "^\\* " (regexp-quote year-heading) "[ \t]*$") nil t)
+        (progn
+          (beginning-of-line)
+          (let ((subtree-end (save-excursion
+                               (org-end-of-subtree t t)
+                               (point))))
+            (when (save-excursion
+                    (re-search-forward
+                     (concat "^\\*\\* " (regexp-quote month-name) "\\b")
+                     subtree-end t))
+              (user-error "Pay period for %s %04d already exists" month-name year))))
+      (goto-char (point-max))
+      (unless (bolp) (insert "\n"))
+      (insert "\n* " year-heading "\n")
+      (forward-line -1))))
 
 (use-package org-capture
   :ensure nil
   :bind ("C-c c" . org-capture)
   :config
-  (add-to-list 'org-capture-templates
-               '("j" "Journal" entry
-                 (file denote-journal-path-to-new-or-existing-entry)
-                 "* %U %?\n%i"
-                 :kill-buffer t
-                 :empty-lines 1)))
+  (dolist (template
+           '(("p" "Personal")
+             ("pn" "Personal note" plain
+              (file denote-last-path)
+              #'my/denote-capture-personal-note
+              :no-save t
+              :immediate-finish nil
+              :kill-buffer t
+              :jump-to-captured t)
+             ("pj" "Personal journal" entry
+              (file my/denote-personal-journal-path)
+              "* %U %?\n%i"
+              :kill-buffer t
+              :empty-lines 1)
+             ("w" "Work")
+             ("wn" "Work note" plain
+              (file denote-last-path)
+              #'my/denote-capture-work-note
+              :no-save t
+              :immediate-finish nil
+              :kill-buffer t
+              :jump-to-captured t)
+             ("wj" "Work journal" entry
+              (file my/denote-work-journal-path)
+              "* %U %?\n%i"
+              :kill-buffer t
+              :empty-lines 1)
+             ("f" "Finance pay period" entry
+              (file+function my/finances-file my/finances-capture-target)
+              #'my/finances-capture-template
+              :empty-lines-before 1
+              :immediate-finish t
+              :jump-to-captured t)))
+    (add-to-list 'org-capture-templates template t)))
 
 (defun my/toggle-maximize-window ()
   "Maximize current window or restore previous window layout."
